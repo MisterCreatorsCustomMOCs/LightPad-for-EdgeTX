@@ -1,0 +1,958 @@
+-- TNS|LightPad Editor|TNE
+---------------------------------------------------------------------------
+-- LightPad Editor - edit configs.lua of the LightPad widgets on the radio --
+--                                                                       --
+-- Author:  MisterCreators Custom MOCs                                   --
+-- Date:    25.10.2026                                                   --
+-- Version: 1.2                                                          --
+--                                                                       --
+-- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
+---------------------------------------------------------------------------
+
+-- Install: /SCRIPTS/TOOLS/LPEdit.lua, start it from SYS -> Tools.
+-- Needs EdgeTX 2.11 or newer on a colour radio (LVGL user interface).
+--
+-- Finds every LightPad widget copy in /WIDGETS/ (folders with configs.lua and output.lua),
+-- shows its configs as blocks with text fields, dropdowns and toggles, and writes configs.lua
+-- back. The old file is kept as configs.bak. If the new file does not load, the old one is
+-- restored. Keys the editor doesn't know are kept as they are.
+
+local VERSION = "1.2"
+
+local MAX_CONFIGS = 10 -- the widget's "Config" setting goes up to 10
+local MAX_BUTTONS = 8  -- outputs of the light module
+
+local MODES     = { "auto", "toggle", "follow" }
+local POSITIONS = { "up", "mid", "down" }
+local TASTER    = { 0, 20, 50, 100, 200, 300, 500, 1000 } -- 10 ms ticks, 0 = off
+local BRAKE     = { 30, 50, 100, 150, 200, 300, 500 }      -- 10 ms ticks
+local BRAKE_DEFAULT = 100                                  -- BRAKE_TIME in functions.lua
+local BLINK     = { 20, 25, 30, 35, 40, 50, 60, 75, 100, 150 } -- 10 ms ticks, max. 255
+local BLINK_DEFAULT = 50                                   -- BLINK_DEFAULT in loadable.lua
+
+local BTN_ORDER = { "title", "func", "auto", "invert", "dimWith", "taster", "mode", "src", "pos" }
+local SUB_ORDER = { "title", "src", "mode", "pos" }
+local SUBS      = { "hazards", "driving", "steering" }
+
+local widgets = { } -- LightPad widget folders found on the SD card
+local wd            -- widget being edited: { name = ..., dir = ... }
+local doc           -- loaded file: { stream, autoMixer, configs, extra }
+local funcDefs = { } -- functions.lua of the widget
+local funcNames = { } -- names for the function dropdown
+local loadError
+local cur = 1       -- selected config
+local modified = false
+local advanced = false
+local status = ""
+local needBuild = true
+local exitTool = false
+local scrollY, ignoreScroll = 0, 0
+local W, CX, CW     -- layout: block width, x and width of the controls
+
+---------------------------------------------------------------- files
+
+local function fileExists(path)
+	local f = io.open(path, "r")
+	if f then
+		io.close(f)
+		return true
+	end
+	return false
+end
+
+local function readFile(path)
+	local f = io.open(path, "r")
+	if not f then
+		return nil
+	end
+	local parts = { }
+	while true do
+		local s = io.read(f, 512)
+		if not s or #s == 0 then
+			break
+		end
+		parts[#parts + 1] = s
+	end
+	io.close(f)
+	return table.concat(parts)
+end
+
+local function writeFile(path, text)
+	local f = io.open(path, "w")
+	if not f then
+		return false
+	end
+	for pos = 1, #text, 512 do
+		io.write(f, string.sub(text, pos, pos + 511))
+	end
+	io.close(f)
+	return true
+end
+
+local function findWidgets()
+	local seen = { }
+	local function check(name)
+		if seen[name] then
+			return
+		end
+		seen[name] = true
+		local d = "/WIDGETS/" .. name .. "/"
+		if fileExists(d .. "configs.lua") and fileExists(d .. "output.lua") then
+			widgets[#widgets + 1] = { name = name, dir = d }
+		end
+	end
+	if dir then
+		pcall(function()
+			for n in dir("/WIDGETS") do
+				if n ~= "." and n ~= ".." then
+					check(n)
+				end
+			end
+		end)
+	end
+	check("LightPad")
+	for i = 2, 6 do
+		check("LightPad" .. i)
+	end
+	table.sort(widgets, function(a, b) return a.name < b.name end)
+end
+
+---------------------------------------------------------------- data
+
+local function deepCopy(t)
+	if type(t) ~= "table" then
+		return t
+	end
+	local c = { }
+	for k, v in pairs(t) do
+		c[k] = deepCopy(v)
+	end
+	return c
+end
+
+local function newConfig()
+	local cfg = { name = "LightPad", buttons = { } }
+	for i = 1, MAX_BUTTONS do
+		cfg.buttons[i] = { title = "Light " .. i }
+	end
+	return cfg
+end
+
+local function loadFunctions(w)
+	funcDefs, funcNames = { }, { }
+	local chunk = loadScript(w.dir .. "functions.lua", "tc")
+	local ok, t = false, nil
+	if chunk then
+		ok, t = pcall(chunk)
+	end
+	if ok and type(t) == "table" then
+		funcDefs = t
+		for k in pairs(t) do
+			-- hazards is the built-in function of the hazard button, not for output buttons
+			if type(k) == "string" and k ~= "hazards" then
+				funcNames[#funcNames + 1] = k
+			end
+		end
+	end
+	table.sort(funcNames)
+end
+
+local function loadDoc(w)
+	doc, loadError = nil, nil
+	local chunk, err = loadScript(w.dir .. "configs.lua", "tc")
+	if not chunk then
+		loadError = tostring(err)
+		return
+	end
+	local ok, t = pcall(chunk)
+	if not ok or type(t) ~= "table" then
+		loadError = ok and "configs.lua does not return a table" or tostring(t)
+		return
+	end
+	doc = { stream = t.stream or 1, autoMixer = t.autoMixer ~= false, configs = { }, extra = { } }
+	for i, cfg in ipairs(t) do
+		if type(cfg) == "table" then
+			cfg.buttons = cfg.buttons or { }
+			doc.configs[#doc.configs + 1] = cfg
+		end
+	end
+	for k, v in pairs(t) do
+		if type(k) == "string" and k ~= "stream" and k ~= "autoMixer" then
+			doc.extra[k] = v
+		end
+	end
+	if #doc.configs == 0 then
+		doc.configs[1] = newConfig()
+	end
+	loadFunctions(w)
+	cur, modified, status = 1, false, ""
+end
+
+local function changed()
+	modified = true
+	status = ""
+end
+
+-- Does a config need the hazard button / the driving or steering input?
+local function cfgNeeds(cfg, what)
+	for _, b in ipairs(cfg.buttons) do
+		if what == "hazards" then
+			if b.func == "blinkerL" or b.func == "blinkerR" then
+				return true
+			end
+		else
+			local f = b.func and funcDefs[b.func]
+			for _, n in ipairs(f and f.needs or { }) do
+				if n == what then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- Does a config have a button with this function?
+local function cfgHasFunc(cfg, name)
+	for _, b in ipairs(cfg.buttons) do
+		if b.func == name then
+			return true
+		end
+	end
+	return false
+end
+
+-- Does a config have a blinking button (blinkers)?
+local function cfgBlinks(cfg)
+	for _, b in ipairs(cfg.buttons) do
+		local f = b.func and funcDefs[b.func]
+		if f and f.blink then
+			return true
+		end
+	end
+	return false
+end
+
+-- Buttons were moved or deleted: map(old number) gives the new number (nil = deleted),
+-- fix the dimWith references of all buttons
+local function remapDimWith(list, map)
+	for _, b in ipairs(list) do
+		if type(b.dimWith) == "number" then
+			b.dimWith = map(b.dimWith)
+		end
+	end
+end
+
+local function swapButtons(list, i, j)
+	list[i], list[j] = list[j], list[i]
+	remapDimWith(list, function(n)
+		if n == i then return j elseif n == j then return i end
+		return n
+	end)
+end
+
+local function hasAuto(name)
+	local f = name and funcDefs[name]
+	return f ~= nil and f.auto ~= nil
+end
+
+local function subGet(cfg, key, field)
+	local t = cfg[key]
+	return t and t[field]
+end
+
+local function subSet(cfg, key, field, v)
+	cfg[key] = cfg[key] or { }
+	cfg[key][field] = v
+end
+
+local function clean(s)
+	if type(s) == "string" then
+		s = string.match(s, "^%s*(.-)%s*$")
+		if s == "" then
+			return nil
+		end
+	end
+	return s
+end
+
+-- src as typed: a number stays a number (source index), everything else a name like "sh"
+local function srcValue(s)
+	s = clean(s)
+	if type(s) == "string" and string.match(s, "^%d+$") then
+		return tonumber(s)
+	end
+	return s
+end
+
+-- Tidy up before saving: drop empty and default values
+local function normalize()
+	for _, cfg in ipairs(doc.configs) do
+		cfg.name = clean(cfg.name) or "LightPad"
+		for _, k in ipairs(SUBS) do
+			local t = cfg[k]
+			if type(t) == "table" then
+				t.title = clean(t.title)
+				t.src = srcValue(t.src)
+				if t.mode == "auto" then t.mode = nil end
+				if not t.src then t.pos = nil end
+				if next(t) == nil then cfg[k] = nil end
+			end
+		end
+		for i, b in ipairs(cfg.buttons) do
+			b.title = clean(b.title) or ("Light " .. i)
+			if b.func then
+				b.auto = (b.auto == true)
+				b.invert = (b.invert == true)
+			else
+				b.auto, b.invert = nil, nil
+			end
+			local dw = b.dimWith
+			if type(dw) ~= "number" or dw < 1 or dw > #cfg.buttons or dw == i then b.dimWith = nil end
+			if b.taster == 0 then b.taster = nil end
+			if b.mode == "auto" then b.mode = nil end
+			b.src = srcValue(b.src)
+			if not b.src then b.pos = nil end
+		end
+		if type(cfg.timing) == "table" and next(cfg.timing) == nil then cfg.timing = nil end
+	end
+end
+
+---------------------------------------------------------------- writing configs.lua
+
+local HEADER = [==[
+---------------------------------------------------------------------------
+-- LightPad - button configurations                                       --
+--                                                                       --
+-- Author:  MisterCreators Custom MOCs                                   --
+-- Saved with the LightPad Editor %s                              --
+--                                                                       --
+-- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
+---------------------------------------------------------------------------
+
+-- Easiest way to change this file: SYS -> Tools -> LightPad Editor on the radio.
+--
+-- Widget settings (one widget copy = one light module):
+--   stream    = stream number 1-6, must be different for every widget copy.
+--               Stream n is the output "LPn" of the mix script lpout.lua.
+--   autoMixer = true:  the widget adds the mixer line "LPn" on the Output Channel if the channel is empty
+--               false: set up the mixer line yourself
+--
+-- Button configurations, selected with the "Config" widget setting (max. 8 buttons each).
+-- Per button:
+--   title  = label shown on the button
+--   taster = optional momentary time in 10ms ticks (100 = 1s), button falls back to OFF afterwards
+--   src    = optional input (e.g. "sh") used when no switch is selected in the widget settings
+--   pos    = only together with src: position that counts as active, "up", "mid" or "down" (default "down")
+--   mode   = optional input mode: "auto" (default), "toggle" (button) or "follow" (switch)
+--   func   = optional function from functions.lua: "reverse", "brake", "blinkerL", "blinkerR"
+--            or one you programmed yourself
+--   auto   = true to let the function switch the button automatically (default false)
+--   invert = true flips the direction of the driving and steering channel for this button
+--   dimWith = optional number of another button (1-8): while that button is on and this one is off,
+--            the output is dimmed (e.g. brake light with the tail light), light module 1.3+
+--
+-- Optional per config:
+--   hazards  = { title = "...", src = "...", mode = "...", pos = "..." }  (only used with blinkers)
+--   driving  = { title = "...", src = "..." }   setting "<title> Src", default "Driving Src"
+--   steering = { title = "...", src = "..." }   setting "<title> Src", default "Steering Src"
+--   timing   = { brake = 100, blinkOn = 50, blinkOff = 50 }   in 10ms ticks (defaults shown):
+--              brake light time, blink on / off time (screen and light module 1.4+, max. 255)
+-- See "How to.txt" for the full description.
+]==]
+
+local function quote(s)
+	s = string.gsub(tostring(s), "\\", "\\\\")
+	s = string.gsub(s, "\"", "\\\"")
+	s = string.gsub(s, "\n", "\\n")
+	return "\"" .. s .. "\""
+end
+
+local function keyStr(k)
+	if type(k) == "string" and string.match(k, "^[%a_][%w_]*$") then
+		return k
+	end
+	if type(k) == "string" then
+		return "[" .. quote(k) .. "]"
+	end
+	return "[" .. tostring(k) .. "]"
+end
+
+local value
+
+-- Any table on one line: array part first, then the other keys sorted
+local function tableStr(t)
+	local parts, n = { }, #t
+	for i = 1, n do
+		parts[#parts + 1] = value(t[i])
+	end
+	local keys = { }
+	for k in pairs(t) do
+		if not (type(k) == "number" and k >= 1 and k <= n and k % 1 == 0) then
+			keys[#keys + 1] = k
+		end
+	end
+	table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+	for _, k in ipairs(keys) do
+		parts[#parts + 1] = keyStr(k) .. " = " .. value(t[k])
+	end
+	if #parts == 0 then
+		return "{ }"
+	end
+	return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+value = function(v)
+	if type(v) == "string" then
+		return quote(v)
+	elseif type(v) == "table" then
+		return tableStr(v)
+	end
+	return tostring(v)
+end
+
+-- Table on one line with known keys in a fixed order, unknown keys after them
+local function fields(t, order)
+	local parts, seen = { }, { }
+	for _, k in ipairs(order) do
+		seen[k] = true
+		if t[k] ~= nil then
+			parts[#parts + 1] = k .. " = " .. value(t[k])
+		end
+	end
+	local rest = { }
+	for k in pairs(t) do
+		if not seen[k] then
+			rest[#rest + 1] = k
+		end
+	end
+	table.sort(rest, function(a, b) return tostring(a) < tostring(b) end)
+	for _, k in ipairs(rest) do
+		parts[#parts + 1] = keyStr(k) .. " = " .. value(t[k])
+	end
+	return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+local function serialize()
+	local dt = getDateTime and getDateTime()
+	local date = dt and string.format("%04d-%02d-%02d", dt.year, dt.mon, dt.day) or "          "
+	local out = { string.format(HEADER, date), "return {" }
+	out[#out + 1] = "\tstream    = " .. tostring(doc.stream) .. ","
+	out[#out + 1] = "\tautoMixer = " .. tostring(doc.autoMixer) .. ","
+	for k, v in pairs(doc.extra) do
+		out[#out + 1] = "\t" .. keyStr(k) .. " = " .. value(v) .. ","
+	end
+
+	for i, cfg in ipairs(doc.configs) do
+		out[#out + 1] = ""
+		out[#out + 1] = "\t-- Config " .. i
+		out[#out + 1] = "\t{"
+		out[#out + 1] = "\t\tname = " .. quote(cfg.name) .. ","
+		for _, k in ipairs(SUBS) do
+			if cfg[k] then
+				out[#out + 1] = "\t\t" .. string.format("%-8s", k) .. " = " .. fields(cfg[k], SUB_ORDER) .. ","
+			end
+		end
+		for k, v in pairs(cfg) do
+			if k ~= "name" and k ~= "buttons" and k ~= "hazards" and k ~= "driving" and k ~= "steering" then
+				out[#out + 1] = "\t\t" .. keyStr(k) .. " = " .. value(v) .. ","
+			end
+		end
+		out[#out + 1] = "\t\tbuttons = {"
+		for _, b in ipairs(cfg.buttons) do
+			out[#out + 1] = "\t\t\t" .. fields(b, BTN_ORDER) .. ","
+		end
+		out[#out + 1] = "\t\t},"
+		out[#out + 1] = "\t},"
+	end
+	out[#out + 1] = "}"
+	return table.concat(out, "\n") .. "\n"
+end
+
+local function save()
+	normalize()
+	local path = wd.dir .. "configs.lua"
+	local old = readFile(path)
+	if old then
+		writeFile(wd.dir .. "configs.bak", old)
+	end
+	if not writeFile(path, serialize()) then
+		status = "Error: could not write configs.lua"
+		return
+	end
+	-- Check the new file; "c" also renews the compiled .luac the widget loads
+	local chunk = loadScript(path, "tc")
+	local ok, t = false, nil
+	if chunk then
+		ok, t = pcall(chunk)
+	end
+	if not ok or type(t) ~= "table" then
+		if old then
+			writeFile(path, old)
+			loadScript(path, "tc")
+		end
+		status = "Error: new file did not load, old file restored"
+		return
+	end
+	modified = false
+	status = "Saved. Restart the radio to apply."
+	needBuild = true
+end
+
+---------------------------------------------------------------- user interface
+
+local function rebuild()
+	needBuild = true
+end
+
+local function closeTool()
+	exitTool = true
+end
+
+local function toWidgetList()
+	wd, doc = nil, nil
+	scrollY = 0
+	rebuild()
+end
+
+-- Ask before throwing away changes, then do the action
+local function leaveWith(action)
+	if doc and modified then
+		lvgl.confirm({
+			title = "Unsaved changes",
+			message = "Leave without saving?",
+			confirm = action,
+		})
+	else
+		action()
+	end
+end
+
+-- Close button (top right) and RTN: exit the tool
+local function onBack()
+	leaveWith(closeTool)
+end
+
+local function openWidget(w)
+	wd = w
+	loadDoc(w)
+	scrollY = 0
+	rebuild()
+end
+
+local function label(text, font)
+	return { type = "label", text = text, w = W, font = font }
+end
+
+local function sep()
+	return { type = "rectangle", w = W, h = 2, filled = true, color = COLOR_THEME_SECONDARY1 }
+end
+
+-- One settings row: title on the left, control at CX
+local function row(title, control, visible)
+	control.x = CX
+	return { type = "setting", title = title, w = W, visible = visible, children = { control } }
+end
+
+local function textRow(title, get, set, visible)
+	local v = get()
+	return row(title, {
+		type = "textEdit", w = CW, length = 32,
+		value = v and tostring(v) or "",
+		set = function(s) set(s) changed() end,
+	}, visible)
+end
+
+local function choiceRow(title, values, get, set, active, visible)
+	return row(title, {
+		type = "choice", w = CW, title = title, values = values,
+		get = get,
+		set = function(i) set(i) changed() end,
+		active = active,
+	}, visible)
+end
+
+local function toggleRow(title, get, set, active, visible)
+	return row(title, {
+		type = "toggle",
+		get = function() return get() and 1 or 0 end,
+		set = function(v) set(v == 1) changed() end,
+		active = active,
+	}, visible)
+end
+
+local function indexOf(list, v, default)
+	for i, x in ipairs(list) do
+		if x == v then
+			return i
+		end
+	end
+	return default
+end
+
+local function buttonRow(children)
+	return { type = "box", w = W, flexFlow = lvgl.FLOW_ROW, flexPad = lvgl.PAD_MEDIUM, children = children }
+end
+
+local function isAdvanced()
+	return advanced
+end
+
+-- Fields of the hazards / driving / steering entry of a config
+local function subRows(items, cfg, key, title, visible, withMode)
+	items[#items + 1] = textRow(title .. " name",
+		function() return subGet(cfg, key, "title") end,
+		function(s) subSet(cfg, key, "title", s) end, visible)
+	local function advVisible()
+		return advanced and visible()
+	end
+	items[#items + 1] = textRow(title .. " src",
+		function() return subGet(cfg, key, "src") end,
+		function(s) subSet(cfg, key, "src", s) end, advVisible)
+	if withMode then
+		items[#items + 1] = choiceRow(title .. " mode", MODES,
+			function() return indexOf(MODES, subGet(cfg, key, "mode"), 1) end,
+			function(i) subSet(cfg, key, "mode", MODES[i]) end, nil, advVisible)
+		items[#items + 1] = choiceRow(title .. " pos", POSITIONS,
+			function() return indexOf(POSITIONS, subGet(cfg, key, "pos"), 3) end,
+			function(i) subSet(cfg, key, "pos", POSITIONS[i]) end,
+			function() return clean(subGet(cfg, key, "src")) ~= nil end, advVisible)
+	end
+end
+
+-- Dropdown for a value of timing = { ... } in 10 ms ticks, an unusual value from the file stays selectable
+local function timingRow(items, cfg, title, key, choices, default, visible)
+	local ticks = { }
+	for _, t in ipairs(choices) do
+		ticks[#ticks + 1] = t
+	end
+	local cv = subGet(cfg, "timing", key)
+	if cv and not indexOf(ticks, cv) then
+		ticks[#ticks + 1] = cv
+	end
+	local tv = { }
+	for n, t in ipairs(ticks) do
+		tv[n] = string.format("%g s", t / 100)
+	end
+	items[#items + 1] = choiceRow(title, tv,
+		function() return indexOf(ticks, subGet(cfg, "timing", key) or default, 1) end,
+		function(n) subSet(cfg, "timing", key, ticks[n]) end,
+		nil, visible)
+end
+
+-- One block per button
+local function buttonBlock(items, cfg, i)
+	local list = cfg.buttons
+	local b = list[i]
+
+	items[#items + 1] = sep()
+	items[#items + 1] = buttonRow({
+		{ type = "label", w = W - 3 * 70 - 30, font = BOLD,
+			text = function() return "Button " .. i .. ": " .. (b.title or "") end },
+		{ type = "button", text = "Up", w = 64,
+			active = function() return i > 1 end,
+			press = function()
+				swapButtons(list, i, i - 1)
+				changed() rebuild()
+			end },
+		{ type = "button", text = "Down", w = 64,
+			active = function() return i < #list end,
+			press = function()
+				swapButtons(list, i, i + 1)
+				changed() rebuild()
+			end },
+		{ type = "button", text = "Del", w = 64,
+			active = function() return #list > 1 end,
+			press = function()
+				table.remove(list, i)
+				remapDimWith(list, function(n)
+					if n == i then return nil elseif n > i then return n - 1 end
+					return n
+				end)
+				changed() rebuild()
+			end },
+	})
+
+	items[#items + 1] = textRow("Title",
+		function() return b.title end,
+		function(s) b.title = s rebuild() end) -- the "Dimmed with" lists show the titles
+
+	-- Function dropdown, a function unknown to functions.lua stays selectable
+	local fv = { "none" }
+	for _, n in ipairs(funcNames) do
+		fv[#fv + 1] = n
+	end
+	if b.func and not indexOf(fv, b.func) then
+		fv[#fv + 1] = b.func
+	end
+	items[#items + 1] = choiceRow("Function", fv,
+		function() return indexOf(fv, b.func, 1) end,
+		function(n)
+			if n == 1 then
+				b.func = nil
+			else
+				b.func = fv[n]
+				if b.auto == nil and hasAuto(b.func) then
+					b.auto = true
+				end
+			end
+		end)
+
+	items[#items + 1] = toggleRow("Automatic",
+		function() return b.auto == true end,
+		function(v) b.auto = v end,
+		function() return hasAuto(b.func) end)
+	items[#items + 1] = toggleRow("Invert direction",
+		function() return b.invert == true end,
+		function(v) b.invert = v end,
+		function() return b.func ~= nil end)
+
+	-- Dimmed while another button is on (e.g. brake light with the tail light)
+	local dimNums, dv = { 0 }, { "off" }
+	for n, other in ipairs(list) do
+		if n ~= i then
+			dimNums[#dimNums + 1] = n
+			dv[#dv + 1] = n .. ": " .. (other.title or "")
+		end
+	end
+	items[#items + 1] = choiceRow("Dimmed with", dv,
+		function() return indexOf(dimNums, b.dimWith or 0, 1) end,
+		function(n) b.dimWith = (dimNums[n] ~= 0) and dimNums[n] or nil end)
+
+	-- Momentary time, an unusual value from the file stays selectable
+	local ticks = { }
+	for _, t in ipairs(TASTER) do
+		ticks[#ticks + 1] = t
+	end
+	if b.taster and not indexOf(ticks, b.taster) then
+		ticks[#ticks + 1] = b.taster
+	end
+	local tv = { }
+	for n, t in ipairs(ticks) do
+		tv[n] = (t == 0) and "off" or string.format("%g s", t / 100)
+	end
+	items[#items + 1] = choiceRow("Momentary", tv,
+		function() return indexOf(ticks, b.taster or 0, 1) end,
+		function(n) b.taster = (ticks[n] ~= 0) and ticks[n] or nil end)
+
+	items[#items + 1] = choiceRow("Switch mode", MODES,
+		function() return indexOf(MODES, b.mode, 1) end,
+		function(n) b.mode = MODES[n] end)
+
+	items[#items + 1] = textRow("Src (fallback)",
+		function() return b.src end,
+		function(s) b.src = s end, isAdvanced)
+	items[#items + 1] = choiceRow("Src position", POSITIONS,
+		function() return indexOf(POSITIONS, b.pos, 3) end,
+		function(n) b.pos = POSITIONS[n] end,
+		function() return clean(b.src) ~= nil end, isAdvanced)
+end
+
+local function newPage(title, subtitle, back)
+	lvgl.clear()
+	return lvgl.page({
+		title = title,
+		subtitle = subtitle,
+		back = back,
+		backButton = true, -- close button top right, calls back
+		flexFlow = lvgl.FLOW_COLUMN,
+		flexPad = lvgl.PAD_SMALL,
+		-- keep the scroll position when the page is rebuilt (e.g. after moving a button)
+		scrolled = function(x, y)
+			if getTime() > ignoreScroll then
+				scrollY = y
+			end
+		end,
+		scrollTo = function() return 0, scrollY end,
+	})
+end
+
+local function buildList()
+	local page = newPage("LightPad Editor", "Version " .. VERSION, closeTool)
+	local items = { }
+	if #widgets == 0 then
+		items[1] = label("No LightPad widget found in /WIDGETS/.")
+		items[2] = label("A LightPad folder needs configs.lua and output.lua.")
+	else
+		items[1] = label("Choose the widget to edit:")
+		for _, w in ipairs(widgets) do
+			items[#items + 1] = { type = "button", text = w.name, w = W, press = function() openWidget(w) end }
+		end
+	end
+	page:build(items)
+end
+
+local function buildError()
+	local page = newPage("LightPad Editor", wd.name, closeTool)
+	page:build({
+		label("configs.lua could not be loaded:", BOLD),
+		label(loadError or "unknown error"),
+		label("Fix the file on the PC (or restore configs.bak) and start the editor again."),
+	})
+end
+
+local function buildEditor()
+	local cfgs = doc.configs
+	if cur > #cfgs then cur = #cfgs end
+	local cfg = cfgs[cur]
+
+	local page = newPage("LightPad Editor",
+		function() return wd.name .. (modified and "  - not saved" or "") end, onBack)
+	local items = { }
+
+	-- Save / reload / widget list and status
+	local actions = {
+		{ type = "button", text = "Save", w = 100,
+			active = function() return modified end,
+			press = save },
+		{ type = "button", text = "Reload", w = 100,
+			press = function()
+				if modified then
+					lvgl.confirm({ title = "Reload", message = "Discard all changes?",
+						confirm = function() openWidget(wd) end })
+				else
+					openWidget(wd)
+				end
+			end },
+	}
+	if #widgets > 1 then
+		actions[#actions + 1] = { type = "button", text = "Widgets", w = 100,
+			press = function() leaveWith(toWidgetList) end }
+	end
+	actions[#actions + 1] = { type = "label", w = W - 30 - 110 * #actions,
+		text = function() return status end,
+		color = function()
+			return string.sub(status, 1, 5) == "Error" and COLOR_THEME_WARNING or COLOR_THEME_PRIMARY1
+		end }
+	items[#items + 1] = buttonRow(actions)
+
+	-- File settings
+	items[#items + 1] = sep()
+	items[#items + 1] = label("Widget", BOLD)
+	items[#items + 1] = row("Stream (LPn)", {
+		type = "numberEdit", w = 80, min = 1, max = 6,
+		get = function() return doc.stream end,
+		set = function(v) doc.stream = v changed() end,
+	})
+	items[#items + 1] = toggleRow("Auto mixer",
+		function() return doc.autoMixer end,
+		function(v) doc.autoMixer = v end)
+	items[#items + 1] = row("Show advanced", {
+		type = "toggle",
+		get = function() return advanced and 1 or 0 end,
+		set = function(v) advanced = (v == 1) end,
+	})
+
+	-- Config selection
+	items[#items + 1] = sep()
+	items[#items + 1] = label("Configuration", BOLD)
+	local cv = { }
+	for i, c in ipairs(cfgs) do
+		cv[i] = i .. ": " .. (c.name or "")
+	end
+	items[#items + 1] = row("Config", {
+		type = "choice", w = CW, title = "Config", values = cv,
+		get = function() return cur end,
+		set = function(i) cur = i rebuild() end,
+	})
+	items[#items + 1] = buttonRow({
+		{ type = "button", text = "New", w = 90,
+			active = function() return #cfgs < MAX_CONFIGS end,
+			press = function()
+				cfgs[#cfgs + 1] = newConfig()
+				cur = #cfgs
+				changed() rebuild()
+			end },
+		{ type = "button", text = "Copy", w = 90,
+			active = function() return #cfgs < MAX_CONFIGS end,
+			press = function()
+				local c = deepCopy(cfg)
+				c.name = (c.name or "LightPad") .. " 2"
+				table.insert(cfgs, cur + 1, c)
+				cur = cur + 1
+				changed() rebuild()
+			end },
+		{ type = "button", text = "Delete", w = 90,
+			active = function() return #cfgs > 1 end,
+			press = function()
+				lvgl.confirm({
+					title = "Delete config " .. cur,
+					message = "Delete \"" .. (cfg.name or "") .. "\"? The configs after it move up one number.",
+					confirm = function()
+						table.remove(cfgs, cur)
+						changed() rebuild()
+					end,
+				})
+			end },
+	})
+	items[#items + 1] = textRow("Name",
+		function() return cfg.name end,
+		function(s) cfg.name = s rebuild() end)
+	subRows(items, cfg, "hazards", "Hazards", function() return cfgNeeds(cfg, "hazards") end, true)
+	subRows(items, cfg, "driving", "Driving", function() return cfgNeeds(cfg, "drive") end, false)
+	subRows(items, cfg, "steering", "Steering", function() return cfgNeeds(cfg, "steer") end, false)
+
+	-- Timing of the automatic functions
+	timingRow(items, cfg, "Brake light time", "brake", BRAKE, BRAKE_DEFAULT,
+		function() return cfgHasFunc(cfg, "brake") end)
+	timingRow(items, cfg, "Blink on time", "blinkOn", BLINK, BLINK_DEFAULT,
+		function() return cfgBlinks(cfg) end)
+	timingRow(items, cfg, "Blink off time", "blinkOff", BLINK, BLINK_DEFAULT,
+		function() return cfgBlinks(cfg) end)
+
+	-- Buttons
+	for i = 1, #cfg.buttons do
+		buttonBlock(items, cfg, i)
+	end
+	items[#items + 1] = sep()
+	items[#items + 1] = { type = "button", text = "+ Add button", w = W,
+		active = function() return #cfg.buttons < MAX_BUTTONS end,
+		press = function()
+			cfg.buttons[#cfg.buttons + 1] = { title = "Light " .. (#cfg.buttons + 1) }
+			changed() rebuild()
+		end }
+
+	page:build(items)
+end
+
+---------------------------------------------------------------- script
+
+local function init()
+	W = LCD_W - 30
+	CX = math.floor(W * 0.4)
+	CW = W - CX - 16
+	findWidgets()
+	if #widgets == 1 then
+		openWidget(widgets[1])
+	end
+end
+
+local function run(event, touchState)
+	if lvgl == nil then
+		lcd.clear()
+		lcd.drawText(10, 10, "LightPad Editor needs EdgeTX 2.11+", 0)
+		lcd.drawText(10, 40, "on a colour radio.", 0)
+		if event == EVT_VIRTUAL_EXIT then
+			return 1
+		end
+		return 0
+	end
+	if exitTool then
+		return 1
+	end
+	-- Rebuild here and not inside a control's callback, the control would be deleted under itself
+	if needBuild then
+		needBuild = false
+		ignoreScroll = getTime() + 50
+		if not wd then
+			buildList()
+		elseif not doc then
+			buildError()
+		else
+			buildEditor()
+		end
+	end
+	return 0
+end
+
+return { init = init, run = run, useLvgl = true }
