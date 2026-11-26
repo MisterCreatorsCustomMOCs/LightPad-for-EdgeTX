@@ -62,6 +62,27 @@ function M.blinkPhase()
     return getTime() % (M.BLINK_ON + M.BLINK_OFF) < M.BLINK_ON
 end
 
+-- Double flash in 10ms ticks: flash, pause, flash, long pause. Phase "B" runs half a period behind "A".
+M.FLASH_ON     = 5
+M.FLASH_PERIOD = 80
+
+function M.flashPhase(phase)
+    local t = getTime()
+    if phase == "B" then
+        t = t + M.FLASH_PERIOD - math.floor(M.FLASH_PERIOD / 2)
+    end
+    t = t % M.FLASH_PERIOD
+    return t < M.FLASH_ON or (t >= 2 * M.FLASH_ON and t < 3 * M.FLASH_ON)
+end
+
+-- Visible part of a blinking element: double flash when element.flash is "A" / "B", else blink
+function M.blinkOn(element)
+    if element and element.flash then
+        return M.flashPhase(element.flash)
+    end
+    return M.blinkPhase()
+end
+
 -- Return true if the first arg matches any of the following args
 function M.match(x, ...)
     for i, y in ipairs({ ... }) do
@@ -559,7 +580,7 @@ function M.newGUI()
     -- Create a multi state button. value is the index into states, a tap advances to the next
     -- state (wrapping around). Each state may define bg, fg and border colors.
     -- Set displayValue to show a different state than value, and blink = true to make
-    -- every state except the first one blink.
+    -- every state except the first one blink (flash = "A" / "B": double flash instead).
     -- Set style to a table like a state to draw it instead (not a tap state); style.bar
     -- draws a bar of that color at the bottom of the button.
     -- The button can be moved or resized later by changing x, y, w and h.
@@ -578,7 +599,7 @@ function M.newGUI()
         function self.draw(focused)
             local x, y, w, h = self.x, self.y, self.w, self.h
             local value = self.displayValue or self.value
-            if self.blink and value ~= 1 and not M.blinkPhase() then
+            if self.blink and value ~= 1 and not M.blinkOn(self) then
                 value = 1
             end
             local s = self.style or self.states[value] or self.states[1]

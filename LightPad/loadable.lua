@@ -3,8 +3,8 @@
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
 -- Original Author:  Jesper Frickmann                                    --
--- Date:    25.10.2026                                                   --
--- Version: 1.5                                                          --
+-- Date:    26.11.2026                                                   --
+-- Version: 1.6                                                          --
 --                                                                       --
 -- Copyright (C) EdgeTX                                                  --
 --                                                                       --
@@ -16,7 +16,7 @@
 --                                                                       --
 -- See the GNU General Public License for more details.                  --
 ---------------------------------------------------------------------------
-local version = "1.5"
+local version = "1.6"
 
 -- This code chunk is loaded on demand by the LibGUI widget's main script
 -- when the create(...) function is run. Hence, the body of this file is
@@ -50,6 +50,8 @@ local MID_SETTLE = 15         -- 10ms ticks a switch must stay in mid, so passin
 local MIXER_RETRY = 200       -- 10ms ticks between attempts to find the lpout mix script
 local MIXER_TRIES = 15        -- attempts before giving up (the mix script may load after the widget)
 local BLINK_DEFAULT = 50      -- 10ms ticks blink on / off time without timing.blinkOn / blinkOff
+local FLASH_ON_DEFAULT = 5    -- 10ms ticks double flash time without timing.flashOn
+local FLASH_PERIOD_DEFAULT = 80 -- 10ms ticks double flash period without timing.flashPeriod
 
 -- The widget table will be returned to the main script
 local widget = { }
@@ -217,7 +219,7 @@ local function makeContext(b, t)
 		steer = steer and -steer
 	end
 	return { button = b, buttons = buttons, state = STATES[b.value].name, drive = drive, steer = steer, t = t,
-		timing = timing }
+		timing = timing, autoMode = b.autoMode }
 end
 
 -- Physical switch behind a switch position (e.g. "sb" for "SB-" or "!SB↑"), used to see
@@ -251,9 +253,13 @@ local function applyOptions()
 		b.funcName = bc and bc.func
 		b.func = b.funcName and functions[b.funcName]
 		b.blink = (b.func and b.func.blink) == true
+		b.flash = b.blink and b.func.flash or nil
 		b.forceOn = false
 		b.displayValue = nil
-		b.auto = bc and bc.auto == true
+		-- auto = true, or a mode of the function (blinkers: "steer")
+		b.auto = bc ~= nil and bc.auto ~= nil and bc.auto ~= false
+		b.autoMode = b.auto and bc.auto or nil
+		b.followA = nil
 		b.invert = bc and bc.invert == true
 		b.autoActive = nil
 		b.autoInit = false
@@ -284,6 +290,22 @@ local function applyOptions()
 		b.pressTime = nil
 		b.deadline = nil
 	end
+
+	-- A flashB button on the same switch / src as a flashA button follows it (auto of flashB)
+	for i = 1, OUTPUT_BUTTONS do
+		local b = buttons[i]
+		if not b.hidden and b.funcName == "flashB" and not b.auto and (b.sw or b.src) then
+			for j = 1, OUTPUT_BUTTONS do
+				local a = buttons[j]
+				if not b.followA and not a.hidden and a.funcName == "flashA" and a.sw == b.sw and a.src == b.src then
+					b.auto = true
+					b.autoMode = true
+					b.followA = j
+				end
+			end
+		end
+	end
+
 	layout()
 	timing = cfg.timing or { }
 
@@ -303,6 +325,23 @@ local function applyOptions()
 	libGUI.BLINK_ON = blinkTime(timing.blinkOn)
 	libGUI.BLINK_OFF = blinkTime(timing.blinkOff)
 	output.setBlink(libGUI.BLINK_ON, libGUI.BLINK_OFF)
+	-- Double flash outputs (light module 1.6+), button 1 = highest bit
+	local mask, maskB = 0, 0
+	for i = 1, OUTPUT_BUTTONS do
+		local b = buttons[i]
+		if not b.hidden and b.flash then
+			mask = bit32.bor(mask, bit32.rshift(0x80, i - 1))
+			if b.flash == "B" then
+				maskB = bit32.bor(maskB, bit32.rshift(0x80, i - 1))
+			end
+		end
+	end
+	local flashOn = type(timing.flashOn) == "number" and math.max(1, math.min(63, math.floor(timing.flashOn)))
+		or FLASH_ON_DEFAULT
+	local flashPeriod = type(timing.flashPeriod) == "number" and math.max(4 * flashOn, math.min(254,
+		math.floor(timing.flashPeriod))) or math.max(4 * flashOn, FLASH_PERIOD_DEFAULT)
+	libGUI.FLASH_ON, libGUI.FLASH_PERIOD = flashOn, flashPeriod
+	output.setFlash(flashOn, flashPeriod, mask, maskB)
 	mixer.tries = 0
 	setupMixer()
 
@@ -524,7 +563,7 @@ local function drawWidget()
 			local x = 5 + math.floor((i - 1) / ROWS) * 95
 			local y = 22 + ((i - 1) % ROWS) * 15
 			local value = b.displayValue or b.value
-			if value ~= STATE_OFF and not (b.blink and not libGUI.blinkPhase()) then
+			if value ~= STATE_OFF and not (b.blink and not libGUI.blinkOn(b)) then
 				lcd.drawFilledRectangle(x, y, 90, 14, STATES[value].bg)
 			elseif b.style then
 				-- dimmed: a thin bar under the title

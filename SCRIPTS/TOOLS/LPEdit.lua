@@ -3,8 +3,8 @@
 -- LightPad Editor - edit configs.lua of the LightPad widgets on the radio --
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
--- Date:    25.10.2026                                                   --
--- Version: 1.2                                                          --
+-- Date:    26.11.2026                                                   --
+-- Version: 1.3                                                          --
 --                                                                       --
 -- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
 ---------------------------------------------------------------------------
@@ -17,7 +17,7 @@
 -- back. The old file is kept as configs.bak. If the new file does not load, the old one is
 -- restored. Keys the editor doesn't know are kept as they are.
 
-local VERSION = "1.2"
+local VERSION = "1.3"
 
 local MAX_CONFIGS = 10 -- the widget's "Config" setting goes up to 10
 local MAX_BUTTONS = 8  -- outputs of the light module
@@ -29,6 +29,18 @@ local BRAKE     = { 30, 50, 100, 150, 200, 300, 500 }      -- 10 ms ticks
 local BRAKE_DEFAULT = 100                                  -- BRAKE_TIME in functions.lua
 local BLINK     = { 20, 25, 30, 35, 40, 50, 60, 75, 100, 150 } -- 10 ms ticks, max. 255
 local BLINK_DEFAULT = 50                                   -- BLINK_DEFAULT in loadable.lua
+local STEER_ON  = { 10, 15, 20, 25, 30, 40, 50 }           -- %, blinker mode "steer"
+local STEER_ON_DEFAULT = 30                                -- STEER_ON in functions.lua
+local STEER_HOLD = { 0, 20, 30, 50, 75, 100, 150, 200 }    -- 10 ms ticks, blinker mode "steer"
+local STEER_HOLD_DEFAULT = 50                              -- STEER_HOLD in functions.lua
+local FLASH_ON  = { 3, 4, 5, 6, 8, 10 }                    -- 10 ms ticks, double flash
+local FLASH_ON_DEFAULT = 5                                 -- FLASH_ON_DEFAULT in loadable.lua
+local FLASH_PERIOD = { 50, 60, 70, 80, 100, 120, 150, 200 } -- 10 ms ticks, double flash
+local FLASH_PERIOD_DEFAULT = 80                            -- FLASH_PERIOD_DEFAULT in loadable.lua
+
+-- Automatic of the blinkers: off, off after a turn (auto = true), on while steering (auto = "steer")
+local BLINKER_AUTO = { "off", "off after turn", "on when steering" }
+local BLINKER_AUTO_VALUES = { false, true, "steer" }
 
 local BTN_ORDER = { "title", "func", "auto", "invert", "dimWith", "taster", "mode", "src", "pos" }
 local SUB_ORDER = { "title", "src", "mode", "pos" }
@@ -222,11 +234,36 @@ local function cfgHasFunc(cfg, name)
 	return false
 end
 
+local function isBlinkerFunc(name)
+	return name == "blinkerL" or name == "blinkerR"
+end
+
+-- Does a config have a blinker in mode "steer"?
+local function cfgSteerBlinker(cfg)
+	for _, b in ipairs(cfg.buttons) do
+		if isBlinkerFunc(b.func) and b.auto == "steer" then
+			return true
+		end
+	end
+	return false
+end
+
+-- Does a config have a double flash button?
+local function cfgFlashes(cfg)
+	for _, b in ipairs(cfg.buttons) do
+		local f = b.func and funcDefs[b.func]
+		if f and f.flash then
+			return true
+		end
+	end
+	return false
+end
+
 -- Does a config have a blinking button (blinkers)?
 local function cfgBlinks(cfg)
 	for _, b in ipairs(cfg.buttons) do
 		local f = b.func and funcDefs[b.func]
-		if f and f.blink then
+		if f and f.blink and not f.flash then
 			return true
 		end
 	end
@@ -302,7 +339,9 @@ local function normalize()
 		for i, b in ipairs(cfg.buttons) do
 			b.title = clean(b.title) or ("Light " .. i)
 			if b.func then
-				b.auto = (b.auto == true)
+				if not (b.auto == "steer" and isBlinkerFunc(b.func)) then
+					b.auto = (b.auto == true or b.auto == "steer")
+				end
 				b.invert = (b.invert == true)
 			else
 				b.auto, b.invert = nil, nil
@@ -345,9 +384,12 @@ local HEADER = [==[
 --   src    = optional input (e.g. "sh") used when no switch is selected in the widget settings
 --   pos    = only together with src: position that counts as active, "up", "mid" or "down" (default "down")
 --   mode   = optional input mode: "auto" (default), "toggle" (button) or "follow" (switch)
---   func   = optional function from functions.lua: "reverse", "brake", "blinkerL", "blinkerR"
+--   func   = optional function from functions.lua: "reverse", "brake", "blinkerL", "blinkerR",
+--            "flashA", "flashB" (double flash, A and B flash in turn, light module 1.6+)
 --            or one you programmed yourself
 --   auto   = true to let the function switch the button automatically (default false)
+--            blinkers: true = off after a turn, "steer" = on while steering in their direction
+--            flashB:   true = follows the flashA buttons (automatic when both use the same switch)
 --   invert = true flips the direction of the driving and steering channel for this button
 --   dimWith = optional number of another button (1-8): while that button is on and this one is off,
 --            the output is dimmed (e.g. brake light with the tail light), light module 1.3+
@@ -358,6 +400,8 @@ local HEADER = [==[
 --   steering = { title = "...", src = "..." }   setting "<title> Src", default "Steering Src"
 --   timing   = { brake = 100, blinkOn = 50, blinkOff = 50 }   in 10ms ticks (defaults shown):
 --              brake light time, blink on / off time (screen and light module 1.4+, max. 255)
+--              more: steerOn = 30 (%%), steerHold = 50 (blinker mode "steer"),
+--                    flashOn = 5, flashPeriod = 80 (double flash, light module 1.6+)
 -- See "How to.txt" for the full description.
 ]==]
 
@@ -621,7 +665,7 @@ local function subRows(items, cfg, key, title, visible, withMode)
 end
 
 -- Dropdown for a value of timing = { ... } in 10 ms ticks, an unusual value from the file stays selectable
-local function timingRow(items, cfg, title, key, choices, default, visible)
+local function timingRow(items, cfg, title, key, choices, default, visible, fmt)
 	local ticks = { }
 	for _, t in ipairs(choices) do
 		ticks[#ticks + 1] = t
@@ -632,7 +676,7 @@ local function timingRow(items, cfg, title, key, choices, default, visible)
 	end
 	local tv = { }
 	for n, t in ipairs(ticks) do
-		tv[n] = string.format("%g s", t / 100)
+		tv[n] = fmt and fmt(t) or string.format("%g s", t / 100)
 	end
 	items[#items + 1] = choiceRow(title, tv,
 		function() return indexOf(ticks, subGet(cfg, "timing", key) or default, 1) end,
@@ -692,16 +736,31 @@ local function buttonBlock(items, cfg, i)
 				b.func = nil
 			else
 				b.func = fv[n]
-				if b.auto == nil and hasAuto(b.func) then
+				local f = funcDefs[b.func]
+				if b.auto == nil and hasAuto(b.func) and not (f and f.autoDefault == false) then
 					b.auto = true
 				end
 			end
 		end)
 
 	items[#items + 1] = toggleRow("Automatic",
-		function() return b.auto == true end,
+		function() return b.auto == true or b.auto == "steer" end,
 		function(v) b.auto = v end,
-		function() return hasAuto(b.func) end)
+		function() return hasAuto(b.func) end,
+		function() return not isBlinkerFunc(b.func) end)
+	-- Blinkers: off / off after a turn / on while steering
+	items[#items + 1] = choiceRow("Automatic", BLINKER_AUTO,
+		function()
+			for n, v in ipairs(BLINKER_AUTO_VALUES) do
+				if b.auto == v or (v == false and not b.auto) then
+					return n
+				end
+			end
+			return 1
+		end,
+		function(n) b.auto = BLINKER_AUTO_VALUES[n] end,
+		nil,
+		function() return isBlinkerFunc(b.func) end)
 	items[#items + 1] = toggleRow("Invert direction",
 		function() return b.invert == true end,
 		function(v) b.invert = v end,
@@ -899,6 +958,14 @@ local function buildEditor()
 		function() return cfgBlinks(cfg) end)
 	timingRow(items, cfg, "Blink off time", "blinkOff", BLINK, BLINK_DEFAULT,
 		function() return cfgBlinks(cfg) end)
+	timingRow(items, cfg, "Blinker on at steering", "steerOn", STEER_ON, STEER_ON_DEFAULT,
+		function() return cfgSteerBlinker(cfg) end, function(v) return v .. " %" end)
+	timingRow(items, cfg, "Blinker off delay", "steerHold", STEER_HOLD, STEER_HOLD_DEFAULT,
+		function() return cfgSteerBlinker(cfg) end)
+	timingRow(items, cfg, "Flash time", "flashOn", FLASH_ON, FLASH_ON_DEFAULT,
+		function() return cfgFlashes(cfg) end)
+	timingRow(items, cfg, "Double flash period", "flashPeriod", FLASH_PERIOD, FLASH_PERIOD_DEFAULT,
+		function() return cfgFlashes(cfg) end)
 
 	-- Buttons
 	for i = 1, #cfg.buttons do

@@ -2,8 +2,8 @@
 -- LightPad - output to the lpout mix script                             --
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
--- Date:    25.10.2026                                                   --
--- Version: 1.4                                                          --
+-- Date:    26.11.2026                                                   --
+-- Version: 1.6                                                          --
 --                                                                       --
 -- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
 ---------------------------------------------------------------------------
@@ -12,6 +12,8 @@
 -- memory; the mix script builds and times the serial stream (protocol: see lpout.lua).
 -- Stream n uses shm vars 2n-1 (buttons 1-4) and 2n (buttons 5-8), 2 bits per button in bits 0-7.
 -- Shm var 2n-1 also carries the blink timing in 10ms ticks: bits 16-23 on time, bits 8-15 off time.
+-- Double flash (lpout 1.6): shm var 2n-1 bits 24-29 = flash time in 10ms ticks, shm var 2n
+-- bits 24-30 = flash period in 20ms ticks, bits 8-15 = flash outputs, bits 16-23 = phase B outputs.
 
 local M = { }
 
@@ -23,6 +25,7 @@ local MIX_NAME         = "LPad"
 local stream = 1
 local lastSlots = { }
 local blinkBits = 0
+local flashBits = { 0, 0 }
 
 function M.init(s)
 	stream = s or 1
@@ -32,6 +35,22 @@ end
 -- Blink on / off time in 10ms ticks (1-255), sent to the light module with the states
 function M.setBlink(on, off)
 	blinkBits = bit32.bor(bit32.lshift(on, 16), bit32.lshift(off, 8))
+	lastSlots = { }
+end
+
+-- Double flash: flash time in 10ms ticks (1-63), period in 10ms ticks (sent in 20ms steps, max. 254),
+-- mask = flash outputs, maskB = flash outputs in phase B (8 bits each, button 1 = highest bit)
+function M.setFlash(on, period, mask, maskB)
+	if mask == 0 then
+		flashBits = { 0, 0 }
+	else
+		on = math.max(1, math.min(63, on))
+		period = math.max(1, math.min(127, math.floor((period + 1) / 2)))
+		flashBits = {
+			bit32.lshift(on, 24),
+			bit32.bor(bit32.lshift(period, 24), bit32.lshift(bit32.band(maskB, mask), 16), bit32.lshift(mask, 8)),
+		}
+	end
 	lastSlots = { }
 end
 
@@ -49,6 +68,7 @@ function M.update(states)
 		if slot == 1 then
 			bits = bit32.bor(bits, blinkBits)
 		end
+		bits = bit32.bor(bits, flashBits[slot])
 		if bits ~= lastSlots[slot] then
 			setShmVar((stream - 1) * SLOTS_PER_STREAM + slot, bits)
 			lastSlots[slot] = bits

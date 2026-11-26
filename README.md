@@ -2,13 +2,14 @@
 
 # LightPad – Light Switching for RC Models on EdgeTX
 
-**Author:** MisterCreators Custom MOCs · **Version:** 1.5 · **License:** GPLv2
+**Author:** MisterCreators Custom MOCs · **Version:** 1.6 · **License:** GPLv2
 Based on the LibGUI widget by Jesper Frickmann.
 
 LightPad puts **8 touch buttons** on the screen of your radio. Each button switches **one output of a light module** in the model.
 
 - Switch lights **by touch**, with the **radio's switches and buttons**, or both together
-- **Automatic lights:** blinkers that cancel themselves after a turn, brake light, reverse light
+- **Automatic lights:** blinkers that cancel themselves after a turn or switch on when steering, brake light, reverse light
+- **Double flash** for emergency vehicles: two phases A and B that always flash in turn
 - **Combined tail / brake light:** an output glows dimmed together with another light and goes to full brightness when braking
 - **Hazard button** that appears automatically when you have blinkers
 - **Adjustable blink timing**, the same on the screen and on the light module
@@ -46,7 +47,9 @@ LightPad puts **8 touch buttons** on the screen of your radio. Each button switc
   - The LightPad Editor needs EdgeTX **2.11 or newer**
 - A **free channel** on the receiver for the light module
 - A **light module** that understands the LightPad signal (see [chapter 11](#11-signal-format-for-light-module-developers)). Arduino sketches are in the [`LightModule`](LightModule/) folder.
-  - Recommended: light module firmware **1.4** ([`LightModule_V1.4`](LightModule/LightModule_V1.4/)).
+  - Recommended: light module firmware **1.6** ([`LightModule_V1.6`](LightModule/LightModule_V1.6/)).
+  - The double flash (`flashA` / `flashB`) needs firmware **1.6** and `lpout.lua` **1.6**. Older firmware blinks these outputs normally.
+  - Firmware **1.5** and newer also works reliably with AFHDS2A receivers (automatic calibration of the channel range).
   - Dimmed outputs (`dimWith`, e.g. the combined tail / brake light) need firmware **1.3** or newer. Older firmware keeps a dimmed output off.
   - The blink timing from the config needs firmware **1.4**. Older firmware blinks with its fixed 0.5 s / 0.5 s.
   - Everything else works with every firmware version.
@@ -232,6 +235,8 @@ Requires EdgeTX **2.11 or newer**.
 - **Hazards / Driving / Steering name**: names of these settings. Only shown when a button in the config needs them.
 - **Brake light time**: how long the automatic brake light stays on (0.3 s … 5 s, default 1 s). Only shown when the config has a `brake` button.
 - **Blink on time / Blink off time**: blink timing of the blinkers and hazards (0.2 s … 1.5 s each, default 0.5 s). The screen and the light module use the same timing. Only shown when the config has blinkers.
+- **Blinker on at steering / Blinker off delay**: for blinkers in the mode *on when steering*: how far you have to steer to switch the blinker on (10 … 50 %, default 30 %) and how long it stays on after steering back (0 … 2 s, default 0.5 s). Only shown when a blinker uses this mode.
+- **Flash time / Double flash period**: length of one flash (0.03 … 0.1 s, default 0.05 s) and time from one double flash to the next (0.5 … 2 s, default 0.8 s). Only shown when the config has `flashA` / `flashB` buttons.
 
 <p>
   <img src="images/editor_config.png" alt="Configuration section" width="49%">
@@ -245,8 +250,9 @@ Requires EdgeTX **2.11 or newer**.
 | Field | Control | Meaning |
 |-------|---------|---------|
 | Title | text field | Text on the button and name of its switch setting |
-| Function | dropdown | `none`, `blinkerL`, `blinkerR`, `brake`, `reverse` or your own functions |
-| Automatic | toggle | The function switches the button by itself (only for functions that support it) |
+| Function | dropdown | `none`, `blinkerL`, `blinkerR`, `brake`, `flashA`, `flashB`, `reverse` or your own functions |
+| Automatic | toggle | The function switches the button by itself (only for functions that support it). For `flashB`: follows the `flashA` buttons |
+| Automatic (blinkers) | dropdown | `off`, `off after turn` (cancels itself after a turn) or `on when steering` (switches on when steering, see [chapter 8](#8-automatic-functions)) |
 | Invert direction | toggle | The light reacts to the wrong direction? Flip it here |
 | Dimmed with | dropdown | `off` or another button: while that button is on, this output is dimmed (see [chapter 8](#combined-tail--brake-light)) |
 | Momentary | dropdown | off, 0.2 s … 10 s: the button switches off by itself after this time |
@@ -312,8 +318,8 @@ Only `title` is required.
 | Key | Description | Example |
 |-----|-------------|---------|
 | `title` | Text on the button and name of its switch setting | `title = "Light"` |
-| `func` | Function of the button: `"blinkerL"`, `"blinkerR"`, `"brake"`, `"reverse"` (see [chapter 8](#8-automatic-functions)) or your own | `func = "brake"` |
-| `auto` | `true` = the function switches the button automatically | `auto = true` |
+| `func` | Function of the button: `"blinkerL"`, `"blinkerR"`, `"brake"`, `"reverse"`, `"flashA"`, `"flashB"` (see [chapter 8](#8-automatic-functions)) or your own | `func = "brake"` |
+| `auto` | `true` = the function switches the button automatically. Blinkers: `true` = off after a turn, `"steer"` = on when steering. `flashB`: `true` = follows the `flashA` buttons | `auto = "steer"` |
 | `invert` | `true` = flips the driving and steering direction for this button | `invert = true` |
 | `dimWith` | Number of another button: while that button is on and this one is off, the output is dimmed | `dimWith = 3` |
 | `taster` | Momentary button: switches off by itself after this time, in 1/100 s | `taster = 100` (1 s) |
@@ -328,7 +334,7 @@ Only `title` is required.
 | `hazards` | `{ title = "..." }` name of the hazard button (and its setting). Also accepts `src`, `mode`, `pos` |
 | `driving` | `{ title = "..." }` name of the throttle setting. Also accepts `src` |
 | `steering` | `{ title = "..." }` name of the steering setting. Also accepts `src` |
-| `timing` | Times of the automatic functions, all in 1/100 s: `brake` = time the brake light stays on (default 100 = 1 s), `blinkOn` / `blinkOff` = on and off time of the blinkers and hazards (default 50 = 0.5 s each, max. 255) |
+| `timing` | Times of the automatic functions, all in 1/100 s: `brake` = time the brake light stays on (default 100 = 1 s), `blinkOn` / `blinkOff` = on and off time of the blinkers and hazards (default 50 = 0.5 s each, max. 255), `steerOn` = steering in % that switches a blinker in mode `"steer"` on (default 30), `steerHold` = time it stays on after steering back (default 50 = 0.5 s), `flashOn` = time of one flash of the double flash (default 5 = 0.05 s, max. 63), `flashPeriod` = time from one double flash to the next (default 80 = 0.8 s, max. 254) |
 
 ### Settings for the whole file (at the top)
 
@@ -348,7 +354,8 @@ Only `title` is required.
 
 | Function | What it does | Needs |
 |----------|--------------|-------|
-| **Blinkers** (`blinkerL` / `blinkerR`) | Blink on the screen while on. With `auto = true` they switch off by themselves after a turn: steer in the blinker's direction, steer back to center, and the blinker goes off, like in a car. The blink timing is set with **Blink on / off time** in the editor (`timing.blinkOn` / `blinkOff`). | Steering setting |
+| **Blinkers** (`blinkerL` / `blinkerR`) | Blink on the screen while on. With `auto = true` (editor: *off after turn*) they switch off by themselves after a turn: steer in the blinker's direction, steer back to center, and the blinker goes off, like in a car. With `auto = "steer"` (editor: *on when steering*) the blinker switches **on** as soon as you steer further than **Blinker on at steering** (default 30 %) in its direction, and off again **Blinker off delay** (default 0.5 s) after the steering came back below half of that. The blink timing is set with **Blink on / off time** in the editor (`timing.blinkOn` / `blinkOff`). | Steering setting |
+| **Double flash** (`flashA` / `flashB`) | Flashers of emergency vehicles: two short flashes, then a pause. All `flashB` outputs flash exactly in between the `flashA` outputs, also when A and B are switched with different buttons (e.g. front flashers on A, roof flashers on B). When a `flashB` button uses the same switch as a `flashA` button, it follows that button automatically, so one switch turns on both in turn. For touch only, set **Automatic** on the `flashB` button and it follows the `flashA` buttons. Timing: **Flash time** and **Double flash period** in the editor. | Light module firmware 1.6 |
 | **Hazards** | Appears automatically next to the blinkers as soon as a config has a blinker (the blinkers become half as wide). It is **not** one of the 8 outputs. It switches both blinkers on, and when it's switched off the blinkers go back to what they were before. | – |
 | **Brake light** (`brake`) | With `auto = true` it lights up for 1 s (**Brake light time** in the editor, `timing.brake` in the file) when the throttle goes back to neutral, or from forward directly into reverse. Throttle again switches it off immediately. | Driving setting |
 | **Reverse light** (`reverse`) | With `auto = true` it's on while the throttle is pushed backwards. | Driving setting |
@@ -447,8 +454,8 @@ The full description is at the top of [`SCRIPTS/MIXES/lpout.lua`](SCRIPTS/MIXES/
 | **Data symbol** | 16 levels: `-800 + value * 120` (about 1100 µs to 2000 µs, about 59 µs apart). **Bit 3** is a toggle bit that alternates from symbol to symbol, so two symbols in a row never have the same level: decode on every level change. **Bits 0–2** are data. |
 | **Frame** | SYNC or MARK, 6 data symbols (18 bits), 1 checksum symbol (XOR of the 6 data values) |
 | **State frame** | 2 bits per output, output 1 first, plus 2 zero bits at the end |
-| **Settings frame** | 2 bit type + 16 bits. Type 0 = blink timing: 8 bit on time + 8 bit off time, in 10 ms units. Types 1–3 are reserved. |
-| **Timing** | Frames are sent continuously, a settings frame after every 4 state frames and right after the timing changed. A state change restarts the frame right away. |
+| **Settings frame** | 2 bit type + 16 bits. Type 0 = blink timing: 8 bit on time + 8 bit off time, in 10 ms units. Type 1 = double flash timing: 8 bit flash time + 8 bit period, in 10 ms units. Type 2 = double flash outputs: 8 bit mask of the flash outputs + 8 bit mask of the outputs in phase B (output 1 = highest bit). Type 3 is reserved. |
+| **Timing** | Frames are sent continuously, a settings frame after every 4 state frames (the settings types take turns) and right after a setting changed. A state change restarts the frame right away. |
 
 Settings frames don't start with a SYNC, so firmware before 1.4 sees the MARK as an invalid level and ignores the whole frame.
 
@@ -461,6 +468,6 @@ Settings frames don't start with a SYNC, so firmware before 1.4 sees the MARK as
 | 2 | blinking |
 | 3 | dimmed |
 
-"Blinking" is sent for buttons with a blink function (blinkers, hazards). The light module blinks the output by itself, so it keeps blinking in step even though a frame takes about 0.4 s.
+"Blinking" is sent for buttons with a blink function (blinkers, hazards, double flash). The light module blinks the output by itself, so it keeps blinking in step even though a frame takes about 0.4 s. A blinking output that is marked in settings type 2 gives a double flash instead (firmware 1.6): flash, pause, flash, then off for the rest of the period; phase B runs half a period behind phase A.
 
 "Dimmed" is sent for a button that is off while its `dimWith` button is on. Firmware 1.3 runs a dimmed output with PWM (Timer2, about 488 Hz, `DIM_DUTY`). Older firmware treats state 3 as off.

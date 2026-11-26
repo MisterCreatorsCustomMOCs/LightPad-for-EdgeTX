@@ -28,10 +28,13 @@
 --   mode   = optional input mode: "auto" (default) = detect button or switch automatically
 --                                 "toggle"         = every activation goes to the next state (button)
 --                                 "follow"         = ON while the input is active, otherwise OFF (switch)
---   func   = optional function from functions.lua: "reverse", "brake", "blinkerL", "blinkerR"
+--   func   = optional function from functions.lua: "reverse", "brake", "blinkerL", "blinkerR",
+--            "flashA", "flashB" (double flash, A and B always flash in turn, light module 1.6+)
 --            or one you programmed yourself
 --   auto   = true to let the function switch the button automatically (default false),
 --            needs the driving / steering source widget settings
+--            blinkers: true = off after a turn, "steer" = on while steering in their direction
+--            flashB:   true = follows the flashA buttons (automatic when both use the same switch)
 --   invert = true flips the direction of the driving and steering channel for this button,
 --            use it when the light reacts to the wrong direction (default false)
 --   dimWith = optional number of another button (1-8): while that button is on and this one is off,
@@ -44,6 +47,10 @@
 --     blinkOn  = blinkers / hazards on time  (default 50 = 0.5s, max. 255)
 --     blinkOff = blinkers / hazards off time (default 50 = 0.5s, max. 255)
 --     The blink timing is the same on the screen and on the light module (firmware 1.4+).
+--     steerOn     = blinker mode "steer": steering in % that turns the blinker on (default 30)
+--     steerHold   = blinker mode "steer": time it stays on after steering back (default 50 = 0.5s)
+--     flashOn     = double flash: time of one flash (default 5 = 50ms, max. 63)
+--     flashPeriod = double flash: time from one double flash to the next (default 80 = 0.8s, max. 254)
 --
 -- Hazards: as soon as a config has a "blinkerL" or "blinkerR" button, an extra hazard button
 -- appears next to the blinkers. It is not one of the 8 outputs, it only switches the blinkers.
