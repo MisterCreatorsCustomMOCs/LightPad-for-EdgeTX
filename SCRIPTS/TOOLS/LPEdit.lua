@@ -4,7 +4,7 @@
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
 -- Date:    26.11.2026                                                   --
--- Version: 1.3                                                          --
+-- Version: 1.4                                                          --
 --                                                                       --
 -- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
 ---------------------------------------------------------------------------
@@ -17,7 +17,95 @@
 -- back. The old file is kept as configs.bak. If the new file does not load, the old one is
 -- restored. Keys the editor doesn't know are kept as they are.
 
-local VERSION = "1.3"
+local VERSION = "1.4"
+local LANG_FILE = "/SCRIPTS/mclang.txt" -- language of all MisterCreators programs (de / en)
+
+local lang = "en"
+local DE = {
+	["off"] = "aus", ["none"] = "keine", ["auto"] = "auto", ["toggle"] = "umschalten", ["follow"] = "folgen",
+	["up"] = "oben", ["mid"] = "Mitte", ["down"] = "unten",
+	["off after turn"] = "aus nach Kurve", ["on when steering"] = "an beim Lenken",
+	["configs.lua does not return a table"] = "configs.lua liefert keine Tabelle",
+	["Error: could not write configs.lua"] = "Fehler: configs.lua kann nicht geschrieben werden",
+	["Error: new file did not load, old file restored"] = "Fehler: neue Datei lädt nicht, alte wiederhergestellt",
+	["Saved. Restart the radio to apply."] = "Gespeichert. Funke neu starten.",
+	["Unsaved changes"] = "Nicht gespeichert", ["Leave without saving?"] = "Ohne Speichern verlassen?",
+	["Hazards name"] = "Warnblinker Name", ["Hazards src"] = "Warnblinker Quelle",
+	["Hazards mode"] = "Warnblinker Modus", ["Hazards pos"] = "Warnblinker Position",
+	["Driving name"] = "Fahrt Name", ["Driving src"] = "Fahrt Quelle",
+	["Steering name"] = "Lenkung Name", ["Steering src"] = "Lenkung Quelle",
+	["Button "] = "Taste ", ["Up"] = "Hoch", ["Down"] = "Runter", ["Del"] = "Lösch",
+	["Title"] = "Titel", ["Function"] = "Funktion", ["Automatic"] = "Automatik",
+	["Invert direction"] = "Richtung umkehren", ["Dimmed with"] = "Gedimmt mit",
+	["Momentary"] = "Taster", ["Switch mode"] = "Schaltmodus",
+	["Src (fallback)"] = "Quelle (Ersatz)", ["Src position"] = "Quelle Position",
+	["No LightPad widget found in /WIDGETS/."] = "Kein LightPad-Widget in /WIDGETS/ gefunden.",
+	["A LightPad folder needs configs.lua and output.lua."] = "Ein LightPad-Ordner braucht configs.lua und output.lua.",
+	["Choose the widget to edit:"] = "Widget zum Bearbeiten wählen:",
+	["configs.lua could not be loaded:"] = "configs.lua konnte nicht geladen werden:",
+	["unknown error"] = "unbekannter Fehler",
+	["Fix the file on the PC (or restore configs.bak) and start the editor again."] =
+		"Datei am PC reparieren (oder configs.bak zurückholen) und den Editor neu starten.",
+	["  - not saved"] = "  - nicht gespeichert",
+	["Save"] = "Speichern", ["Reload"] = "Neu laden", ["Discard all changes?"] = "Alle Änderungen verwerfen?",
+	["Widgets"] = "Widgets", ["Widget"] = "Widget", ["Stream (LPn)"] = "Stream (LPn)",
+	["Auto mixer"] = "Auto-Mischer", ["Show advanced"] = "Erweitert anzeigen",
+	["Configuration"] = "Konfiguration", ["Config"] = "Konfig", ["New"] = "Neu", ["Copy"] = "Kopie",
+	["Delete"] = "Löschen", ["Delete config "] = "Konfig löschen ",
+	["\"? The configs after it move up one number."] = "\"? Die Konfigs danach rücken eine Nummer auf.",
+	["Delete \""] = "\"", ["Name"] = "Name",
+	["Brake light time"] = "Bremslicht-Zeit", ["Blink on time"] = "Blinker an-Zeit", ["Blink off time"] = "Blinker aus-Zeit",
+	["Blinker on at steering"] = "Blinker an ab Lenkung", ["Blinker off delay"] = "Blinker aus-Verzögerung",
+	["Flash time"] = "Blitz-Zeit", ["Double flash period"] = "Doppelblitz-Periode",
+	["+ Add button"] = "+ Taste hinzufügen", ["Light "] = "Licht ",
+	["LightPad Editor needs EdgeTX 2.11+"] = "LightPad Editor braucht EdgeTX 2.11+",
+	["on a colour radio."] = "auf einer Farb-Funke.",
+}
+-- German text when the language is German, otherwise the English text itself
+local function T(s)
+	if lang == "de" and type(s) == "string" then
+		return DE[s] or s
+	end
+	return s
+end
+
+-- translated copy of a list of display values (the values themselves stay English)
+local function TL(list)
+	local r = { }
+	for i, v in ipairs(list) do
+		r[i] = T(v)
+	end
+	return r
+end
+
+local function loadLang()
+	for _, p in ipairs({ LANG_FILE, "/SCRIPTS/TOOLS/BrickConnect/config.txt" }) do
+		local f = io.open(p, "r")
+		if f then
+			local txt = io.read(f, 64) or ""
+			io.close(f)
+			local l = string.match(txt, "lang=(%a%a)")
+			if l == "de" or l == "en" then
+				lang = l
+				return
+			end
+		end
+	end
+	if getGeneralSettings then
+		local ok, gs = pcall(getGeneralSettings)
+		if ok and gs and type(gs.language) == "string" and string.lower(string.sub(gs.language, 1, 2)) == "de" then
+			lang = "de"
+		end
+	end
+end
+
+local function saveLang()
+	local f = io.open(LANG_FILE, "w")
+	if f then
+		io.write(f, "lang=" .. lang .. "\n")
+		io.close(f)
+	end
+end
 
 local MAX_CONFIGS = 10 -- the widget's "Config" setting goes up to 10
 local MAX_BUTTONS = 8  -- outputs of the light module
@@ -56,6 +144,7 @@ local cur = 1       -- selected config
 local modified = false
 local advanced = false
 local status = ""
+local statusErr = false
 local needBuild = true
 local exitTool = false
 local scrollY, ignoreScroll = 0, 0
@@ -145,7 +234,7 @@ end
 local function newConfig()
 	local cfg = { name = "LightPad", buttons = { } }
 	for i = 1, MAX_BUTTONS do
-		cfg.buttons[i] = { title = "Light " .. i }
+		cfg.buttons[i] = { title = T("Light ") .. i }
 	end
 	return cfg
 end
@@ -178,7 +267,7 @@ local function loadDoc(w)
 	end
 	local ok, t = pcall(chunk)
 	if not ok or type(t) ~= "table" then
-		loadError = ok and "configs.lua does not return a table" or tostring(t)
+		loadError = ok and T("configs.lua does not return a table") or tostring(t)
 		return
 	end
 	doc = { stream = t.stream or 1, autoMixer = t.autoMixer ~= false, configs = { }, extra = { } }
@@ -337,7 +426,7 @@ local function normalize()
 			end
 		end
 		for i, b in ipairs(cfg.buttons) do
-			b.title = clean(b.title) or ("Light " .. i)
+			b.title = clean(b.title) or (T("Light ") .. i)
 			if b.func then
 				if not (b.auto == "steer" and isBlinkerFunc(b.func)) then
 					b.auto = (b.auto == true or b.auto == "steer")
@@ -521,7 +610,7 @@ local function save()
 		writeFile(wd.dir .. "configs.bak", old)
 	end
 	if not writeFile(path, serialize()) then
-		status = "Error: could not write configs.lua"
+		status, statusErr = T("Error: could not write configs.lua"), true
 		return
 	end
 	-- Check the new file; "c" also renews the compiled .luac the widget loads
@@ -535,11 +624,11 @@ local function save()
 			writeFile(path, old)
 			loadScript(path, "tc")
 		end
-		status = "Error: new file did not load, old file restored"
+		status, statusErr = T("Error: new file did not load, old file restored"), true
 		return
 	end
 	modified = false
-	status = "Saved. Restart the radio to apply."
+	status, statusErr = T("Saved. Restart the radio to apply."), false
 	needBuild = true
 end
 
@@ -547,6 +636,15 @@ end
 
 local function rebuild()
 	needBuild = true
+end
+
+-- language switch DE / EN, shared with the other MisterCreators programs
+local function langButton()
+	return { type = "button", text = string.upper(lang), w = 60, press = function()
+		lang = (lang == "de") and "en" or "de"
+		saveLang()
+		needBuild = true
+	end }
 end
 
 local function closeTool()
@@ -563,8 +661,8 @@ end
 local function leaveWith(action)
 	if doc and modified then
 		lvgl.confirm({
-			title = "Unsaved changes",
-			message = "Leave without saving?",
+			title = T("Unsaved changes"),
+			message = T("Leave without saving?"),
 			confirm = action,
 		})
 	else
@@ -585,7 +683,7 @@ local function openWidget(w)
 end
 
 local function label(text, font)
-	return { type = "label", text = text, w = W, font = font }
+	return { type = "label", text = T(text), w = W, font = font }
 end
 
 local function sep()
@@ -595,7 +693,7 @@ end
 -- One settings row: title on the left, control at CX
 local function row(title, control, visible)
 	control.x = CX
-	return { type = "setting", title = title, w = W, visible = visible, children = { control } }
+	return { type = "setting", title = T(title), w = W, visible = visible, children = { control } }
 end
 
 local function textRow(title, get, set, visible)
@@ -609,7 +707,7 @@ end
 
 local function choiceRow(title, values, get, set, active, visible)
 	return row(title, {
-		type = "choice", w = CW, title = title, values = values,
+		type = "choice", w = CW, title = T(title), values = TL(values),
 		get = get,
 		set = function(i) set(i) changed() end,
 		active = active,
@@ -635,6 +733,9 @@ local function indexOf(list, v, default)
 end
 
 local function buttonRow(children)
+	for _, c in ipairs(children) do
+		if c.type == "button" and type(c.text) == "string" then c.text = T(c.text) end
+	end
 	return { type = "box", w = W, flexFlow = lvgl.FLOW_ROW, flexPad = lvgl.PAD_MEDIUM, children = children }
 end
 
@@ -692,7 +793,7 @@ local function buttonBlock(items, cfg, i)
 	items[#items + 1] = sep()
 	items[#items + 1] = buttonRow({
 		{ type = "label", w = W - 3 * 70 - 30, font = BOLD,
-			text = function() return "Button " .. i .. ": " .. (b.title or "") end },
+			text = function() return T("Button ") .. i .. ": " .. (b.title or "") end },
 		{ type = "button", text = "Up", w = 64,
 			active = function() return i > 1 end,
 			press = function()
@@ -828,12 +929,12 @@ end
 
 local function buildList()
 	local page = newPage("LightPad Editor", "Version " .. VERSION, closeTool)
-	local items = { }
+	local items = { buttonRow({ langButton() }) }
 	if #widgets == 0 then
-		items[1] = label("No LightPad widget found in /WIDGETS/.")
-		items[2] = label("A LightPad folder needs configs.lua and output.lua.")
+		items[#items + 1] = label("No LightPad widget found in /WIDGETS/.")
+		items[#items + 1] = label("A LightPad folder needs configs.lua and output.lua.")
 	else
-		items[1] = label("Choose the widget to edit:")
+		items[#items + 1] = label("Choose the widget to edit:")
 		for _, w in ipairs(widgets) do
 			items[#items + 1] = { type = "button", text = w.name, w = W, press = function() openWidget(w) end }
 		end
@@ -845,7 +946,7 @@ local function buildError()
 	local page = newPage("LightPad Editor", wd.name, closeTool)
 	page:build({
 		label("configs.lua could not be loaded:", BOLD),
-		label(loadError or "unknown error"),
+		label(loadError or T("unknown error")),
 		label("Fix the file on the PC (or restore configs.bak) and start the editor again."),
 	})
 end
@@ -856,7 +957,7 @@ local function buildEditor()
 	local cfg = cfgs[cur]
 
 	local page = newPage("LightPad Editor",
-		function() return wd.name .. (modified and "  - not saved" or "") end, onBack)
+		function() return wd.name .. (modified and T("  - not saved") or "") end, onBack)
 	local items = { }
 
 	-- Save / reload / widget list and status
@@ -867,7 +968,7 @@ local function buildEditor()
 		{ type = "button", text = "Reload", w = 100,
 			press = function()
 				if modified then
-					lvgl.confirm({ title = "Reload", message = "Discard all changes?",
+					lvgl.confirm({ title = T("Reload"), message = T("Discard all changes?"),
 						confirm = function() openWidget(wd) end })
 				else
 					openWidget(wd)
@@ -878,10 +979,11 @@ local function buildEditor()
 		actions[#actions + 1] = { type = "button", text = "Widgets", w = 100,
 			press = function() leaveWith(toWidgetList) end }
 	end
-	actions[#actions + 1] = { type = "label", w = W - 30 - 110 * #actions,
+	actions[#actions + 1] = langButton()
+	actions[#actions + 1] = { type = "label", w = W - 30 - 110 * (#actions - 1) - 70,
 		text = function() return status end,
 		color = function()
-			return string.sub(status, 1, 5) == "Error" and COLOR_THEME_WARNING or COLOR_THEME_PRIMARY1
+			return statusErr and COLOR_THEME_WARNING or COLOR_THEME_PRIMARY1
 		end }
 	items[#items + 1] = buttonRow(actions)
 
@@ -935,8 +1037,8 @@ local function buildEditor()
 			active = function() return #cfgs > 1 end,
 			press = function()
 				lvgl.confirm({
-					title = "Delete config " .. cur,
-					message = "Delete \"" .. (cfg.name or "") .. "\"? The configs after it move up one number.",
+					title = T("Delete config ") .. cur,
+					message = T("Delete \"") .. (cfg.name or "") .. T("\"? The configs after it move up one number."),
 					confirm = function()
 						table.remove(cfgs, cur)
 						changed() rebuild()
@@ -972,10 +1074,10 @@ local function buildEditor()
 		buttonBlock(items, cfg, i)
 	end
 	items[#items + 1] = sep()
-	items[#items + 1] = { type = "button", text = "+ Add button", w = W,
+	items[#items + 1] = { type = "button", text = T("+ Add button"), w = W,
 		active = function() return #cfg.buttons < MAX_BUTTONS end,
 		press = function()
-			cfg.buttons[#cfg.buttons + 1] = { title = "Light " .. (#cfg.buttons + 1) }
+			cfg.buttons[#cfg.buttons + 1] = { title = T("Light ") .. (#cfg.buttons + 1) }
 			changed() rebuild()
 		end }
 
@@ -985,6 +1087,7 @@ end
 ---------------------------------------------------------------- script
 
 local function init()
+	loadLang()
 	W = LCD_W - 30
 	CX = math.floor(W * 0.4)
 	CW = W - CX - 16
@@ -997,8 +1100,8 @@ end
 local function run(event, touchState)
 	if lvgl == nil then
 		lcd.clear()
-		lcd.drawText(10, 10, "LightPad Editor needs EdgeTX 2.11+", 0)
-		lcd.drawText(10, 40, "on a colour radio.", 0)
+		lcd.drawText(10, 10, T("LightPad Editor needs EdgeTX 2.11+"), 0)
+		lcd.drawText(10, 40, T("on a colour radio."), 0)
 		if event == EVT_VIRTUAL_EXIT then
 			return 1
 		end

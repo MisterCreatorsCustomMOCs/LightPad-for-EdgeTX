@@ -2,8 +2,8 @@
 -- LightPad - output to the lpout mix script                             --
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
--- Date:    26.11.2026                                                   --
--- Version: 1.6                                                          --
+-- Date:    14.12.2026                                                   --
+-- Version: 1.7                                                          --
 --                                                                       --
 -- License GPLv2: http://www.gnu.org/licenses/gpl-2.0.html               --
 ---------------------------------------------------------------------------
@@ -14,6 +14,7 @@
 -- Shm var 2n-1 also carries the blink timing in 10ms ticks: bits 16-23 on time, bits 8-15 off time.
 -- Double flash (lpout 1.6): shm var 2n-1 bits 24-29 = flash time in 10ms ticks, shm var 2n
 -- bits 24-30 = flash period in 20ms ticks, bits 8-15 = flash outputs, bits 16-23 = phase B outputs.
+-- Hazards (1.7, for the phone display): shm var 2n-1 bit 30 = hazard button on (lpout ignores it).
 
 local M = { }
 
@@ -26,6 +27,7 @@ local stream = 1
 local lastSlots = { }
 local blinkBits = 0
 local flashBits = { 0, 0 }
+local hazardBit = 0
 
 function M.init(s)
 	stream = s or 1
@@ -54,6 +56,11 @@ function M.setFlash(on, period, mask, maskB)
 	lastSlots = { }
 end
 
+-- Hazard button on / off (only shown on the phone display of the MC Brick Bridge)
+function M.setHazard(on)
+	hazardBit = on and 0x40000000 or 0
+end
+
 -- Write the button states (0-based, 0 = OFF) to shared memory, only on change
 function M.update(states)
 	if not setShmVar then
@@ -66,7 +73,7 @@ function M.update(states)
 			bits = bit32.bor(bit32.lshift(bits, BITS_PER_STATE), bit32.band(s, 2 ^ BITS_PER_STATE - 1))
 		end
 		if slot == 1 then
-			bits = bit32.bor(bits, blinkBits)
+			bits = bit32.bor(bits, blinkBits, hazardBit)
 		end
 		bits = bit32.bor(bits, flashBits[slot])
 		if bits ~= lastSlots[slot] then

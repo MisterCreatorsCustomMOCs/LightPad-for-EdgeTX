@@ -2,7 +2,7 @@
 
 # LightPad – Light Switching for RC Models on EdgeTX
 
-**Author:** MisterCreators Custom MOCs · **Version:** 1.6 · **License:** GPLv2
+**Author:** MisterCreators Custom MOCs · **Version:** 1.8 · **License:** GPLv2
 Based on the LibGUI widget by Jesper Frickmann.
 
 LightPad puts **8 touch buttons** on the screen of your radio. Each button switches **one output of a light module** in the model.
@@ -34,6 +34,7 @@ LightPad puts **8 touch buttons** on the screen of your radio. Each button switc
 7. [Configuring your buttons by hand (configs.lua)](#7-configuring-your-buttons-by-hand-configslua)
 8. [Automatic functions](#8-automatic-functions)
 9. [More than one light module](#9-more-than-one-light-module)
+9a. [Phone display (MC Brick Bridge)](#9a-phone-display-mc-brick-bridge)
 10. [Troubleshooting](#10-troubleshooting)
 11. [Signal format (for light module developers)](#11-signal-format-for-light-module-developers)
 
@@ -207,6 +208,8 @@ The LightPad Editor is a tool for changing your buttons **directly on the radio*
 ![LightPad Editor, widget list](images/editor_widgets.png)
 
 Requires EdgeTX **2.11 or newer**.
+
+**Language:** the **DE** / **EN** button (widget list and next to *Save*) switches the editor and the widget between German and English (1.8). The setting is shared with all MisterCreators programs (`/SCRIPTS/mclang.txt`); the widget takes it over after a radio restart.
 
 ### What's on the screen (top to bottom)
 
@@ -420,6 +423,17 @@ Each light module has 8 outputs and needs its own LightPad widget. **Up to 6 wid
 5. In its widget settings, choose a different **Output Channel**.
 
 The mix script `lpout.lua` is only needed **once**. It serves all widgets (stream 1 = output `LP1`, stream 2 = `LP2`, …).
+
+---
+
+## 9a. Phone display (MC Brick Bridge)
+
+With an MC Brick Bridge (firmware 2.7 or newer) and its Lua function script **BBData** (1.1 or newer), the LightPad buttons also appear on the phone page of the bridge: same names, same states (on, blinking, dimmed), and a tap on the phone works like a tap on the widget. Nothing else has to be set up in the widget.
+
+How it works:
+- The widget writes its buttons to `/WIDGETS/<widget name>/remote.txt` (model name, stream, button titles) when it starts or its settings change. BBData reads the file of the active model.
+- The button states come from the shared memory the widget already fills for `lpout.lua`. Shm var 2n-1 bit 30 also holds the hazard button (1.7, `lpout.lua` ignores it).
+- A tap on the phone arrives as shm var 16 = `seq * 256 + stream * 16 + button` (button 9 = hazards). The widget of that stream applies it like a tap on the screen.
 
 ---
 

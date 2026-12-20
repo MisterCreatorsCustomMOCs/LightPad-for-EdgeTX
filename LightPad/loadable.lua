@@ -3,8 +3,8 @@
 --                                                                       --
 -- Author:  MisterCreators Custom MOCs                                   --
 -- Original Author:  Jesper Frickmann                                    --
--- Date:    26.11.2026                                                   --
--- Version: 1.6                                                          --
+-- Date:    14.12.2026                                                   --
+-- Version: 1.8                                                          --
 --                                                                       --
 -- Copyright (C) EdgeTX                                                  --
 --                                                                       --
@@ -16,7 +16,36 @@
 --                                                                       --
 -- See the GNU General Public License for more details.                  --
 ---------------------------------------------------------------------------
-local version = "1.6"
+local version = "1.8"
+
+-- Language (de / en): set in the LightPad Editor or any other MisterCreators program
+local lang = "en"
+do
+	local f = io.open("/SCRIPTS/mclang.txt", "r")
+	local l
+	if f then
+		l = string.match(io.read(f, 64) or "", "lang=(%a%a)")
+		io.close(f)
+	end
+	if l == "de" or l == "en" then
+		lang = l
+	elseif getGeneralSettings then
+		local ok, gs = pcall(getGeneralSettings)
+		if ok and gs and type(gs.language) == "string" and string.lower(string.sub(gs.language, 1, 2)) == "de" then
+			lang = "de"
+		end
+	end
+end
+local DE = {
+	["Hazards"] = "Warnblinker", ["Version: "] = "Version: ", ["Mixer: "] = "Mischer: ",
+	["Config changed:"] = "Konfig geändert:", ["restart radio for settings"] = "Funke neu starten",
+	["Restart radio!"] = "Funke neu starten!",
+	["off"] = "aus", ["no lpout"] = "lpout fehlt", ["ok"] = "ok", ["added"] = "angelegt", [" in use"] = " belegt",
+}
+local function T(s)
+	if lang == "de" then return DE[s] or s end
+	return s
+end
 
 -- This code chunk is loaded on demand by the LibGUI widget's main script
 -- when the create(...) function is run. Hence, the body of this file is
@@ -126,7 +155,7 @@ local function hazardConfig(cfg)
 	for i = 1, OUTPUT_BUTTONS do
 		if isBlinker(cfg.buttons[i]) then
 			local hz = cfg.hazards or { }
-			return { title = hz.title or "Hazards", func = "hazards", src = hz.src, mode = hz.mode, pos = hz.pos }
+			return { title = hz.title or T("Hazards"), func = "hazards", src = hz.src, mode = hz.mode, pos = hz.pos }
 		end
 	end
 	return nil
@@ -234,6 +263,30 @@ local function switchParent(sw)
 		return string.lower(base)
 	end
 	return nil
+end
+
+-- Phone display of the MC Brick Bridge (LightPad 1.7): the widget writes its buttons to
+-- /WIDGETS/<name>/remote.txt, the Lua function script BBData sends them to the bridge and
+-- hands taps from the phone back over shm var REMOTE_SHM (seq * 256 + stream * 16 + button).
+local REMOTE_SHM = 16
+local remoteMail = nil
+
+local function writeRemote()
+	if not shared.name then
+		return
+	end
+	local f = io.open("/WIDGETS/" .. shared.name .. "/remote.txt", "w")
+	if not f then
+		return
+	end
+	local info = model.getInfo()
+	io.write(f, "model=", info and info.name or "", "\n", "stream=", tostring(configs.stream or 1), "\n")
+	for i, b in ipairs(buttons) do
+		if not b.hidden then
+			io.write(f, tostring(i), "=", b.title or "", "\n")
+		end
+	end
+	io.close(f)
 end
 
 local function applyOptions()
@@ -353,6 +406,7 @@ local function applyOptions()
 		shared.savedConfig = wanted
 	end
 	needsRestart = (wanted ~= shared.namesConfig)
+	writeRemote()
 end
 
 -- Is the input value in the switch position the button reacts to?
@@ -394,6 +448,28 @@ local function nextState(state)
 	return state % #STATES + 1
 end
 
+-- A tap on the phone: same as a tap on the screen
+local function checkRemote()
+	if not getShmVar then
+		return
+	end
+	local m = getShmVar(REMOTE_SHM) or 0
+	if remoteMail == nil then
+		remoteMail = m          -- ignore a tap from before the start
+		return
+	end
+	if m == remoteMail then
+		return
+	end
+	remoteMail = m
+	local s = math.floor((m % 256) / 16)
+	local i = m % 16
+	local b = buttons[i]
+	if s == (configs.stream or 1) and b and not b.hidden then
+		b.value = nextState(b.value)
+	end
+end
+
 -- Auto detection: an input released within HOLD_TIME is a button (each press toggles),
 -- an input that stays active longer is a switch (the virtual button follows it)
 local function handleAuto(b, active, t)
@@ -431,6 +507,7 @@ end
 local function process()
 	local t = getTime()
 	readVehicle()
+	checkRemote()
 	-- Forcing is set again every cycle by the function that forces
 	for _, b in ipairs(buttons) do
 		b.forceOn = false
@@ -522,6 +599,7 @@ local function process()
 			states[i] = b.displayValue - 1
 		end
 	end
+	output.setHazard(not hazardButton.hidden and hazardButton.displayValue ~= nil and hazardButton.displayValue ~= STATE_OFF)
 	output.update(states)
 
 	-- The lpout mix script may load after the widget, so keep looking for it for a while
@@ -539,13 +617,13 @@ function gui.fullScreenRefresh()
 	-- Draw header
 	lcd.drawFilledRectangle(0, 0, LCD_W, HEADER, COLOR_THEME_SECONDARY1)
 	lcd.drawText(titleX, HEADER / 2, getConfig().name, VCENTER + DBLSIZE + libGUI.colors.primary2)
-	lcd.drawText(COL4, HEADER / 2 - 8, "Version: " ..version, VCENTER + SMLSIZE);
+	lcd.drawText(COL4, HEADER / 2 - 8, T("Version: ") .. version, VCENTER + SMLSIZE);
 	if mixer.status then
-		lcd.drawText(COL4, HEADER / 2 + 8, "Mixer: " .. mixer.status, VCENTER + SMLSIZE);
+		lcd.drawText(COL4, HEADER / 2 + 8, T("Mixer: ") .. string.gsub(T(mixer.status), " in use$", T(" in use")), VCENTER + SMLSIZE);
 	end
 	if needsRestart then
-		lcd.drawText(COL4 - 10, HEADER / 2 - 8, "Config changed:", RIGHT + VCENTER + SMLSIZE + COLOR_THEME_WARNING)
-		lcd.drawText(COL4 - 10, HEADER / 2 + 8, "restart radio for settings", RIGHT + VCENTER + SMLSIZE + COLOR_THEME_WARNING)
+		lcd.drawText(COL4 - 10, HEADER / 2 - 8, T("Config changed:"), RIGHT + VCENTER + SMLSIZE + COLOR_THEME_WARNING)
+		lcd.drawText(COL4 - 10, HEADER / 2 + 8, T("restart radio for settings"), RIGHT + VCENTER + SMLSIZE + COLOR_THEME_WARNING)
 	end
 end
 
@@ -554,7 +632,7 @@ local function drawWidget()
 	lcd.drawRectangle(0, 0, zone.w, zone.h, COLOR_THEME_EDIT)
 	lcd.drawText(5, 2, getConfig().name)
 	if needsRestart then
-		lcd.drawText(zone.w - 5, 2, "Restart radio!", RIGHT + SMLSIZE + COLOR_THEME_WARNING)
+		lcd.drawText(zone.w - 5, 2, T("Restart radio!"), RIGHT + SMLSIZE + COLOR_THEME_WARNING)
 	end
 	-- The hazard button has no field here; the hazards show as both blinkers blinking
 	for i = 1, OUTPUT_BUTTONS do

@@ -1,0 +1,93 @@
+{
+ "id": "lightpad",
+ "name": "LightPad",
+ "version": "1.8",
+ "detect": "/WIDGETS/LightPad/main.lua",
+ "note": "Funke neu starten, damit das Widget neu lädt.",
+ "files": [
+  {
+   "src": "LightPad/functions.lua",
+   "dst": "/WIDGETS/LightPad/functions.lua",
+   "size": 7483,
+   "sha256": "882e8d02ee4be60e213a94c583f23da9bbdb3392ae58e13c8574729b01ee0ba7"
+  },
+  {
+   "src": "LightPad/libgui.lua",
+   "dst": "/WIDGETS/LightPad/libgui.lua",
+   "size": 42554,
+   "sha256": "0b8cdc00aaf3e41139382104d2c62fa961ace8531867cef9c85e63174aa87995"
+  },
+  {
+   "src": "LightPad/loadable.lua",
+   "dst": "/WIDGETS/LightPad/loadable.lua",
+   "size": 23849,
+   "sha256": "72be13b283c4ceed2f5c5321fd030e309edc24288f9579a75d53935a63114cc5"
+  },
+  {
+   "src": "LightPad/main.lua",
+   "dst": "/WIDGETS/LightPad/main.lua",
+   "size": 6907,
+   "sha256": "7ff6b4dd32c2004f45cea319300db75fe8359986baa1118cbbcd76fcf05270f8"
+  },
+  {
+   "src": "LightPad/output.lua",
+   "dst": "/WIDGETS/LightPad/output.lua",
+   "size": 4425,
+   "sha256": "01b7c29c0fac19886c720d4e07f838e54769b5231c77f1f6d0db5f96f76c2af3"
+  },
+  {
+   "src": "LightPad/configs.lua",
+   "dst": "/WIDGETS/LightPad/configs.lua",
+   "size": 6355,
+   "sha256": "e044ec399055e6d5086833409afc164b8bfeea4e7c4585bae682ff5d8bdd063a",
+   "opt": 2
+  },
+  {
+   "src": "LightPad2/functions.lua",
+   "dst": "/WIDGETS/LightPad2/functions.lua",
+   "size": 7483,
+   "sha256": "882e8d02ee4be60e213a94c583f23da9bbdb3392ae58e13c8574729b01ee0ba7",
+   "opt": 1
+  },
+  {
+   "src": "LightPad2/libgui.lua",
+   "dst": "/WIDGETS/LightPad2/libgui.lua",
+   "size": 42554,
+   "sha256": "0b8cdc00aaf3e41139382104d2c62fa961ace8531867cef9c85e63174aa87995",
+   "opt": 1
+  },
+  {
+   "src": "LightPad2/loadable.lua",
+   "dst": "/WIDGETS/LightPad2/loadable.lua",
+   "size": 23849,
+   "sha256": "72be13b283c4ceed2f5c5321fd030e309edc24288f9579a75d53935a63114cc5",
+   "opt": 1
+  },
+  {
+   "src": "LightPad2/main.lua",
+   "dst": "/WIDGETS/LightPad2/main.lua",
+   "size": 6909,
+   "sha256": "2a96eb7e2ed37b1672fb5cfeae4a44f019d1964142361095ccd14e98bf36be44",
+   "opt": 1
+  },
+  {
+   "src": "LightPad2/output.lua",
+   "dst": "/WIDGETS/LightPad2/output.lua",
+   "size": 4425,
+   "sha256": "01b7c29c0fac19886c720d4e07f838e54769b5231c77f1f6d0db5f96f76c2af3",
+   "opt": 1
+  },
+  {
+   "src": "SCRIPTS/MIXES/lpout.lua",
+   "dst": "/SCRIPTS/MIXES/lpout.lua",
+   "size": 8713,
+   "sha256": "89d9813bfd438f46628fca16ef066765cdc1eff8f2b32161eec8734024d5ee67"
+  },
+  {
+   "src": "SCRIPTS/TOOLS/LPEdit.lua",
+   "dst": "/SCRIPTS/TOOLS/LPEdit.lua",
+   "size": 36628,
+   "sha256": "89284bfc4c052f0becb6d60426f28e8c883fb271e775970c109895926ef4d99c"
+  }
+ ]
+}

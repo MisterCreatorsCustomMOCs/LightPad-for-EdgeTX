@@ -1,0 +1,37 @@
+{
+ "id": "lightpad",
+ "name": "LightPad",
+ "version": "1.8",
+ "detect": "/WIDGETS/LightPad/main.lua",
+ "note": "Funke neu starten, damit das Widget neu lädt.",
+ "files": [
+  {
+   "src": "LightPad/*.lua",
+   "dst": "/WIDGETS/LightPad/",
+   "exclude": [
+    "configs.lua"
+   ]
+  },
+  {
+   "src": "LightPad/configs.lua",
+   "dst": "/WIDGETS/LightPad/configs.lua",
+   "opt": 2
+  },
+  {
+   "src": "LightPad2/*.lua",
+   "dst": "/WIDGETS/LightPad2/",
+   "exclude": [
+    "configs.lua"
+   ],
+   "opt": 1
+  },
+  {
+   "src": "SCRIPTS/MIXES/lpout.lua",
+   "dst": "/SCRIPTS/MIXES/"
+  },
+  {
+   "src": "SCRIPTS/TOOLS/LPEdit.lua",
+   "dst": "/SCRIPTS/TOOLS/"
+  }
+ ]
+}

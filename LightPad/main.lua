@@ -70,6 +70,7 @@ end
 
 -- Everything loadable.lua needs from this widget copy
 local shared = {
+	name      = name,
 	loadGUI   = loadGUI,
 	configs   = configs,
 	-- Button functions (what a button does)
